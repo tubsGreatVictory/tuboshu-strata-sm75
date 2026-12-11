@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+unit=strata-1206-ts7-8081.service
+state="$HOME/.local/state/strata-1206"
+config="${XDG_CONFIG_HOME:-$HOME/.config}/strata/launchers/1206-ts7-8081.json"
+terminal="$HOME/apps/strata-sm75-decode-150/terminal"
+python="$HOME/apps/2080ti/.venv/bin/python"
+base=http://127.0.0.1:8081
+
+open_monitor() {
+    desktop_env=()
+    for name in DISPLAY WAYLAND_DISPLAY XAUTHORITY XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS; do
+        if [[ -v $name ]]; then
+            desktop_env+=(--setenv="$name=${!name}")
+        fi
+    done
+    browser=(xdg-open)
+    if [[ -n ${DISPLAY:-} ]] && command -v google-chrome-stable >/dev/null; then
+        browser=(google-chrome-stable --ozone-platform=x11 --new-window)
+    fi
+    systemd-run --user --quiet --collect "${desktop_env[@]}" -- "${browser[@]}" "$base/api-monitor"
+}
+
+case ${1:-} in
+    stop) exec systemctl --user stop "$unit" ;;
+    status) exec systemctl --user status "$unit" --no-pager ;;
+    monitor) open_monitor; exit 0 ;;
+    --print-config) exec jq . "$config" ;;
+    --no-open|'') ;;
+    *) printf '用法：%s [--no-open|--print-config|status|stop|monitor]\n' "$0" >&2; exit 2 ;;
+esac
+
+mkdir -p "$state"
+exec {lock}>"${XDG_RUNTIME_DIR:-/run/user/$UID}/strata-agent-q4-8081.lock"
+flock "$lock"
+if ! systemctl --user is-active --quiet "$unit"; then
+    for other in strata-1205-8081.service strata-1206-8081.service strata-1206-ts0-8081.service strata-agent-q4-8081.service; do
+        if systemctl --user is-active --quiet "$other"; then
+            printf '正在停止竞争服务 %s 以释放 8081 端口与显存...\n' "$other"
+            systemctl --user stop "$other"
+            sleep 3
+        fi
+    done
+    if [[ -n $(ss -H -ltn 'sport = :8081') ]]; then
+        printf '%s\n' '8081 已由另一个服务占用。' >&2
+        exit 1
+    fi
+    test_listeners=$(ss -H -ltnp 'sport = :18081 or sport = :18084 or sport = :18087' | grep -oE 'pid=[0-9]+' | cut -d= -f2 || true)
+    for pid in $test_listeners; do
+        if grep -zFxq serve.server "/proc/$pid/cmdline" 2>/dev/null; then
+            printf '%s\n' 'Strata 双卡压测服务仍在运行。请先结束压测，再启动 1206 极速TS7版。' >&2
+            exit 1
+        fi
+    done
+    driver=()
+    if ! nvidia-smi -L >/dev/null 2>&1 && grep -Fq ' 580.178.04 ' /proc/driver/nvidia/version; then
+        compat="$HOME/.local/state/strata-agent-q4/driver-compat"
+        driver+=(--setenv="LD_LIBRARY_PATH=$compat${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}")
+        driver+=(--setenv="PATH=$HOME/.local/state/strata-1205/driver-bin:$PATH")
+    fi
+    printf '%s\n' '正在启动 Strata 1206 极速TS7版 (TAIL_SKIP=7 · MTP3 · LAZY · SR384 · 256K · 图文 · LAN 8081)...'
+    systemd-run --user --collect --unit="$unit" --working-directory="$terminal" \
+        --property=KillMode=mixed --property=TimeoutStopSec=90s "${driver[@]}" \
+        -- "$python" -u -m serve.server --engine strata --config "$config" \
+        --host 0.0.0.0 --port 8081 --no-api-key --offline
+fi
+
+deadline=$((SECONDS + 480))
+while (( SECONDS < deadline )); do
+    if curl --noproxy '*' -fsS --max-time 2 "$base/health" 2>/dev/null | jq -e '.loaded' >/dev/null; then
+        lan_ip=$(hostname -I 2>/dev/null | awk '{print $1}')
+        printf 'Strata 1206 极速TS7版 (TAIL_SKIP=7 · MTP3 · LAZY · SR384) 已就绪 (256K · 图文 · 全套 SM75+AVX2 引擎优化)\n'
+        printf '本机 API : %s/v1\n' "$base"
+        printf '本机监控 : %s/api-monitor\n' "$base"
+        if [[ -n ${lan_ip:-} ]]; then
+            printf '局域网API: http://%s:8081/v1\n' "$lan_ip"
+            printf '局域网监控: http://%s:8081/api-monitor\n' "$lan_ip"
+        fi
+        if [[ ${1:-} != --no-open ]]; then
+            open_monitor {lock}>&-
+        fi
+        exit 0
+    fi
+    if ! systemctl --user is-active --quiet "$unit"; then break; fi
+    sleep 2
+done
+journalctl --user -u "$unit" -n 30 --no-pager >&2
+exit 1
