@@ -1,0 +1,10 @@
+build*/
+*.o
+*.a
+*.so
+__pycache__/
+*.pyc
+*.log
+models/
+*.gguf
+!terminal/data/*.gguf

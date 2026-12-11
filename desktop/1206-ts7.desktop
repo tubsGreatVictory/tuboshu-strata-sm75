@@ -1,0 +1,18 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=1206 极速TS7版 (TAIL_SKIP=7)
+Comment=Strata Q4 Agent · TAIL_SKIP=7 + MTP3 + LAZY + SR384 极速版 · SM75+AVX2全套优化 · 256K · 图文 · LAN 8081
+Exec=/home/agent/.local/bin/strata-1206-ts7
+Icon=utilities-system-monitor
+Terminal=true
+Categories=Utility;
+Actions=Monitor;Stop;
+
+[Desktop Action Monitor]
+Name=打开 8081 监控网页
+Exec=/home/agent/.local/bin/strata-1206-ts7 monitor
+
+[Desktop Action Stop]
+Name=停止 1206 极速TS7版服务
+Exec=/home/agent/.local/bin/strata-1206-ts7 stop
